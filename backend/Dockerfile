@@ -30,9 +30,9 @@ ENV PATH="${PATH}:/etc/poetry/bin"
 RUN DEB_FILE=prince.deb \
     && ARCH=$(dpkg --print-architecture) \
     && if [ "$ARCH" = "arm64" ]; then \
-    PRINCE_URL="https://www.princexml.com/download/prince_16.2-1_debian13_arm64.deb"; \
+    PRINCE_URL="https://www.princexml.com/download/prince_17-1_debian13_arm64.deb"; \
     else \
-    PRINCE_URL="https://www.princexml.com/download/prince_16.2-1_debian13_amd64.deb"; \
+    PRINCE_URL="https://www.princexml.com/download/prince_17-1_debian13_amd64.deb"; \
     fi \
     && wget -O ${DEB_FILE} $PRINCE_URL \
     && yes | gdebi ${DEB_FILE} \
@@ -104,7 +104,7 @@ ENV TZ="Australia/Perth"
 # Changing this date forces the runtime package layer below (and the rest of
 # the stage) to rebuild, so `apt-get upgrade` picks up new Debian security
 # patches instead of reusing a cached layer.
-ARG OS_PACKAGES_REFRESHED=2026-11-11
+ARG OS_PACKAGES_REFRESHED=2026-12-03
 
 # Install only runtime dependencies.
 # Prince is installed from its .deb with dpkg + apt's dependency resolver, so we
@@ -129,9 +129,9 @@ WORKDIR /usr/src/app
 RUN DEB_FILE=prince.deb \
     && ARCH=$(dpkg --print-architecture) \
     && if [ "$ARCH" = "arm64" ]; then \
-    PRINCE_URL="https://www.princexml.com/download/prince_16.2-1_debian13_arm64.deb"; \
+    PRINCE_URL="https://www.princexml.com/download/prince_17-1_debian13_arm64.deb"; \
     else \
-    PRINCE_URL="https://www.princexml.com/download/prince_16.2-1_debian13_amd64.deb"; \
+    PRINCE_URL="https://www.princexml.com/download/prince_17-1_debian13_amd64.deb"; \
     fi \
     && wget -O ${DEB_FILE} $PRINCE_URL \
     && (dpkg -i ${DEB_FILE} || true) \

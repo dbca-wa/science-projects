@@ -84,6 +84,9 @@ jobs:
           echo "VERSION=${VERSION}" >> $GITHUB_OUTPUT
           echo "Extracted version: ${VERSION}"
 
+      - name: Compute OS package refresh key
+        id: osrefresh
+        run: echo "WEEK=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
       - name: Build and push Frontend image (per-arch)
         uses: docker/build-push-action@v6
         with:
@@ -96,6 +99,7 @@ jobs:
           tags: |
             ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}-frontend:${{ steps.version.outputs.VERSION }}-${{ matrix.arch }}
           build-args: |
+            OS_PACKAGES_REFRESHED=${{ steps.osrefresh.outputs.WEEK }}
             VITE_VERSION=${{ steps.version.outputs.VERSION }}
             VITE_SENTRY_DSN=https://8dd0517876955893e7c6c13dda43ae8b@o4506736817405952.ingest.us.sentry.io/4507297807663104
           cache-from: type=gha,scope=frontend-prod-${{ matrix.arch }}
@@ -190,6 +194,9 @@ jobs:
           echo "VERSION=${VERSION}" >> $GITHUB_OUTPUT
           echo "Extracted version: ${VERSION}"
 
+      - name: Compute OS package refresh key
+        id: osrefresh
+        run: echo "WEEK=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
       - name: Build and push Backend image (per-arch)
         uses: docker/build-push-action@v6
         with:
@@ -200,6 +207,8 @@ jobs:
           sbom: false
           tags: |
             ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}-backend:${{ steps.version.outputs.VERSION }}-${{ matrix.arch }}
+          build-args: |
+            OS_PACKAGES_REFRESHED=${{ steps.osrefresh.outputs.WEEK }}
           cache-from: type=gha,scope=backend-prod-${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=backend-prod-${{ matrix.arch }}
           labels: |

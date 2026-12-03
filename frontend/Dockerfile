@@ -2,7 +2,7 @@
 
 # ======================== BUILD STAGE ========================
 # Uses deps and env vars to bake / build the app
-FROM oven/bun:1.4.4-alpine AS build_image
+FROM oven/bun:1.4.5-alpine AS build_image
 
 WORKDIR /app
 
@@ -34,13 +34,13 @@ RUN bun run ${BUILD_SCRIPT}
 
 # ======================== PRODUCTION STAGE ========================
 # Uses built app and lightweight server without large dependencies
-FROM oven/bun:1.4.4-slim AS production_image
+FROM oven/bun:1.4.5-slim AS production_image
 
 WORKDIR /client
 
 # Upgrade system packages to pick up Debian security patches. Changing the
 # date forces this layer to rebuild when the build cache holds old packages.
-ARG OS_PACKAGES_REFRESHED=2026-11-11
+ARG OS_PACKAGES_REFRESHED=2026-12-03
 RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
 
 # Copy built files from build stage
