@@ -104,7 +104,7 @@ ENV TZ="Australia/Perth"
 # Changing this date forces the runtime package layer below (and the rest of
 # the stage) to rebuild, so `apt-get upgrade` picks up new Debian security
 # patches instead of reusing a cached layer.
-ARG OS_PACKAGES_REFRESHED=2026-11-11
+ARG OS_PACKAGES_REFRESHED=2026-12-03
 
 # Install only runtime dependencies.
 # Prince is installed from its .deb with dpkg + apt's dependency resolver, so we
