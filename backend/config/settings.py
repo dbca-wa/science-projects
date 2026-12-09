@@ -253,9 +253,10 @@ if not DEBUG:
     SESSION_COOKIE_DOMAIN = ".dbca.wa.gov.au"
     CSRF_COOKIE_DOMAIN = ".dbca.wa.gov.au"
 
-    # Cross-site settings for multi-domain setup
-    CSRF_COOKIE_SAMESITE = "None"
-    SESSION_COOKIE_SAMESITE = "None"
+    # Both SPMS hosts share the .dbca.wa.gov.au site, so Lax cookies should still flow
+    # between them while being withheld from requests initiated by other sites
+    CSRF_COOKIE_SAMESITE = "Lax"
+    SESSION_COOKIE_SAMESITE = "Lax"
 
     # Security settings
     CSRF_COOKIE_SECURE = True
