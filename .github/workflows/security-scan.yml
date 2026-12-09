@@ -130,7 +130,7 @@ jobs:
         run: docker save "scan-candidate:${{ matrix.side }}" --output "${{ runner.temp }}/${{ matrix.side }}.tar"
 
       - name: Upload image for the startup check
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: startup-image-${{ matrix.side }}
           path: ${{ runner.temp }}/${{ matrix.side }}.tar
@@ -223,7 +223,7 @@ jobs:
 
       - name: Upload scan results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: security-scan-${{ matrix.side }}
           path: |

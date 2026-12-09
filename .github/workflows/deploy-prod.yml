@@ -572,7 +572,7 @@ jobs:
           category: "trivy-frontend"
 
       - name: Upload security artifacts (Frontend)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: security-frontend-${{ steps.version.outputs.VERSION }}
           path: |
@@ -603,7 +603,7 @@ jobs:
 
       - name: Upload Grype results (Frontend)
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: grype-frontend-${{ steps.version.outputs.VERSION }}
           path: grype-frontend.json
@@ -706,7 +706,7 @@ jobs:
           category: "trivy-backend"
 
       - name: Upload security artifacts (Backend)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: security-backend-${{ steps.version.outputs.VERSION }}
           path: |
@@ -737,7 +737,7 @@ jobs:
 
       - name: Upload Grype results (Backend)
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: grype-backend-${{ steps.version.outputs.VERSION }}
           path: grype-backend.json
