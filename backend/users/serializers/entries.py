@@ -13,6 +13,7 @@ class EmploymentEntrySerializer(serializers.ModelSerializer):
     class Meta:
         model = EmploymentEntry
         fields = "__all__"
+        read_only_fields = ("public_profile",)
 
 
 class EmploymentEntryCreationSerializer(serializers.ModelSerializer):
@@ -21,6 +22,7 @@ class EmploymentEntryCreationSerializer(serializers.ModelSerializer):
     class Meta:
         model = EmploymentEntry
         fields = "__all__"
+        read_only_fields = ("public_profile",)
 
 
 class EducationEntrySerializer(serializers.ModelSerializer):
@@ -29,6 +31,7 @@ class EducationEntrySerializer(serializers.ModelSerializer):
     class Meta:
         model = EducationEntry
         fields = "__all__"
+        read_only_fields = ("public_profile",)
 
 
 class EducationEntryCreationSerializer(serializers.ModelSerializer):
@@ -37,3 +40,4 @@ class EducationEntryCreationSerializer(serializers.ModelSerializer):
     class Meta:
         model = EducationEntry
         fields = "__all__"
+        read_only_fields = ("public_profile",)

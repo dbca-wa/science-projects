@@ -13,19 +13,24 @@ from rest_framework.status import (
 )
 from rest_framework.views import APIView
 
+from users.permissions import (
+    CanManageEducationEntry,
+    CanManageEmploymentEntry,
+    CanManageStaffProfile,
+)
 from users.serializers import (
     EducationEntryCreationSerializer,
     EducationEntrySerializer,
     EmploymentEntryCreationSerializer,
     EmploymentEntrySerializer,
 )
-from users.services import EducationService, EmploymentService
+from users.services import EducationService, EmploymentService, ProfileService
 
 
 class StaffProfileEmploymentEntries(APIView):
-    """List and create employment entries"""
+    """List and create employment entries (writes limited to profile owner or superuser)"""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, CanManageStaffProfile]
 
     def get(self, request, profile_id):
         """List employment entries"""
@@ -36,6 +41,8 @@ class StaffProfileEmploymentEntries(APIView):
     def post(self, request, profile_id):
         """Create employment entry"""
         settings.LOGGER.info(f"{request.user} is creating employment entry")
+        profile = ProfileService.get_staff_profile(profile_id)
+        self.check_object_permissions(request, profile)
         serializer = EmploymentEntryCreationSerializer(data=request.data)
         if not serializer.is_valid():
             return Response(serializer.errors, status=HTTP_400_BAD_REQUEST)
@@ -48,9 +55,9 @@ class StaffProfileEmploymentEntries(APIView):
 
 
 class StaffProfileEmploymentEntryDetail(APIView):
-    """Get, update, and delete employment entry"""
+    """Get, update, and delete employment entry (writes limited to profile owner or superuser)"""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, CanManageEmploymentEntry]
 
     def get(self, request, pk):
         """Get employment entry"""
@@ -61,6 +68,7 @@ class StaffProfileEmploymentEntryDetail(APIView):
     def put(self, request, pk):
         """Update employment entry"""
         settings.LOGGER.info(f"{request.user} is updating employment entry (pk={pk})")
+        self.check_object_permissions(request, EmploymentService.get_employment(pk))
         serializer = EmploymentEntrySerializer(data=request.data, partial=True)
         if not serializer.is_valid():
             return Response(serializer.errors, status=HTTP_400_BAD_REQUEST)
@@ -74,14 +82,15 @@ class StaffProfileEmploymentEntryDetail(APIView):
         settings.LOGGER.warning(
             f"{request.user} is deleting employment entry (pk={pk})"
         )
+        self.check_object_permissions(request, EmploymentService.get_employment(pk))
         EmploymentService.delete_employment(pk)
         return Response(status=HTTP_204_NO_CONTENT)
 
 
 class StaffProfileEducationEntries(APIView):
-    """List and create education entries"""
+    """List and create education entries (writes limited to profile owner or superuser)"""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, CanManageStaffProfile]
 
     def get(self, request, profile_id):
         """List education entries"""
@@ -92,6 +101,8 @@ class StaffProfileEducationEntries(APIView):
     def post(self, request, profile_id):
         """Create education entry"""
         settings.LOGGER.info(f"{request.user} is creating education entry")
+        profile = ProfileService.get_staff_profile(profile_id)
+        self.check_object_permissions(request, profile)
         serializer = EducationEntryCreationSerializer(data=request.data)
         if not serializer.is_valid():
             return Response(serializer.errors, status=HTTP_400_BAD_REQUEST)
@@ -102,9 +113,9 @@ class StaffProfileEducationEntries(APIView):
 
 
 class StaffProfileEducationEntryDetail(APIView):
-    """Get, update, and delete education entry"""
+    """Get, update, and delete education entry (writes limited to profile owner or superuser)"""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, CanManageEducationEntry]
 
     def get(self, request, pk):
         """Get education entry"""
@@ -115,6 +126,7 @@ class StaffProfileEducationEntryDetail(APIView):
     def put(self, request, pk):
         """Update education entry"""
         settings.LOGGER.info(f"{request.user} is updating education entry (pk={pk})")
+        self.check_object_permissions(request, EducationService.get_education(pk))
         serializer = EducationEntrySerializer(data=request.data, partial=True)
         if not serializer.is_valid():
             return Response(serializer.errors, status=HTTP_400_BAD_REQUEST)
@@ -126,6 +138,7 @@ class StaffProfileEducationEntryDetail(APIView):
     def delete(self, request, pk):
         """Delete education entry"""
         settings.LOGGER.warning(f"{request.user} is deleting education entry (pk={pk})")
+        self.check_object_permissions(request, EducationService.get_education(pk))
         EducationService.delete_education(pk)
         return Response(status=HTTP_204_NO_CONTENT)
 

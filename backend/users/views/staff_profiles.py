@@ -24,6 +24,7 @@ from config.helpers import send_email_with_embedded_image
 from projects.models import ProjectMember
 from projects.serializers import ProjectDataTableSerializer
 from users.models import PublicStaffProfile
+from users.permissions import CanManageStaffProfile
 from users.serializers import (
     StaffProfileCreationSerializer,
     StaffProfileEmailListSerializer,
@@ -305,7 +306,12 @@ class StaffProfiles(APIView):
 class StaffProfileDetail(APIView):
     """Get, update, and delete staff profile"""
 
-    permission_classes = [IsAuthenticatedOrReadOnly]
+    permission_classes = [IsAuthenticatedOrReadOnly, CanManageStaffProfile]
+
+    def _check_can_manage(self, request, pk):
+        """Raise PermissionDenied unless the user owns the profile or is a superuser."""
+        profile = ProfileService.get_staff_profile(pk)
+        self.check_object_permissions(request, profile)
 
     def get(self, request, pk):
         """Get staff profile detail"""
@@ -316,6 +322,7 @@ class StaffProfileDetail(APIView):
     def put(self, request, pk):
         """Update staff profile"""
         settings.LOGGER.info(f"{request.user} is updating staff profile (pk={pk})")
+        self._check_can_manage(request, pk)
         serializer = StaffProfileSerializer(data=request.data, partial=True)
         if not serializer.is_valid():
             return Response(serializer.errors, status=HTTP_400_BAD_REQUEST)
@@ -327,6 +334,7 @@ class StaffProfileDetail(APIView):
     def delete(self, request, pk):
         """Delete staff profile"""
         settings.LOGGER.warning(f"{request.user} is deleting staff profile (pk={pk})")
+        self._check_can_manage(request, pk)
         ProfileService.delete_staff_profile(pk)
         return Response(status=HTTP_204_NO_CONTENT)
 
@@ -345,14 +353,16 @@ class MyStaffProfile(APIView):
 
 
 class TogglePublicVisibility(APIView):
-    """Toggle staff profile public visibility"""
+    """Toggle staff profile public visibility (owner or superuser only)"""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, CanManageStaffProfile]
 
     def post(self, request, pk):
         settings.LOGGER.info(
             f"{request.user} is toggling staff profile visibility (pk={pk})"
         )
+        profile = ProfileService.get_staff_profile(pk)
+        self.check_object_permissions(request, profile)
         profile = ProfileService.toggle_visibility(pk)
         serializer = StaffProfileSerializer(profile)
         return Response(serializer.data, status=HTTP_200_OK)
