@@ -87,7 +87,7 @@ jobs:
         id: osrefresh
         run: echo "WEEK=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
       - name: Build and push Frontend image (per-arch)
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: ./frontend
           file: ./frontend/Dockerfile
@@ -177,7 +177,7 @@ jobs:
         id: osrefresh
         run: echo "WEEK=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
       - name: Build and push Backend image (per-arch)
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: ./backend
           platforms: linux/${{ matrix.arch }}
