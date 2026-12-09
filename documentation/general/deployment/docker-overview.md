@@ -138,9 +138,9 @@ ENV PATH="${PATH}:/etc/poetry/bin"
 RUN DEB_FILE=prince.deb \
     && ARCH=$(dpkg --print-architecture) \
     && if [ "$ARCH" = "arm64" ]; then \
-    PRINCE_URL="https://www.princexml.com/download/prince_17-1_debian13_arm64.deb"; \
+    PRINCE_URL="https://www.princexml.com/download/prince_16.2-1_debian13_arm64.deb"; \
     else \
-    PRINCE_URL="https://www.princexml.com/download/prince_17-1_debian13_amd64.deb"; \
+    PRINCE_URL="https://www.princexml.com/download/prince_16.2-1_debian13_amd64.deb"; \
     fi \
     && wget -O ${DEB_FILE} $PRINCE_URL \
     && yes | gdebi ${DEB_FILE} \
@@ -952,7 +952,7 @@ The backend image is larger than the frontend primarily due to:
 
 1. Python ecosystem is heavier than JavaScript/Bun
 2. Database client libraries and system dependencies (psycopg2)
-3. PDF generation tools (PrinceXML 17, ~28MB)
+3. PDF generation tools (PrinceXML 16.2, ~28MB)
 4. Django's extensive standard library
 5. Large static files collection (~393MB)
 6. Code obfuscation (compiled bytecode alongside migrations)
