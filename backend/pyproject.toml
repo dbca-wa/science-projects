@@ -23,7 +23,6 @@ sqlparse = ">=0.5.0"
 chardet = "^7.0"
 cssutils = "^2.9.0"
 tqdm = "^4.66.2"
-sentry-sdk = "^2.1.1"
 psycopg = "^3.2.2"
 psycopg-binary = "^3.2.2"
 psycopg-pool = "^3.2.3"
@@ -37,6 +36,7 @@ django-redis = "^7.0"
 django = "^6.0"
 filelock = ">=3.23,<5.0"
 platformdirs = "^4.8.0"
+sentry-sdk = "^3.0.2"
 
 
 [tool.poetry.group.dev.dependencies]
