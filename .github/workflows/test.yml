@@ -92,7 +92,7 @@ jobs:
             --reporter=verbose
 
       - name: Upload coverage artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         if: always()
         with:
           name: frontend-coverage-${{ matrix.shard }}
@@ -182,14 +182,14 @@ jobs:
           echo "✅ Frontend coverage ${COVERAGE}% meets minimum threshold (40%)"
 
       - name: Upload combined coverage report
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: frontend-coverage-report
           path: frontend/coverage/
           retention-days: 7
 
       - name: Upload coverage percentage
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: frontend-coverage-percentage
           path: frontend/coverage-percentage.txt
@@ -313,7 +313,7 @@ jobs:
           shopt -u nullglob
 
       - name: Upload test durations
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         if: always()
         with:
           name: test-durations-${{ matrix.shard }}
@@ -322,7 +322,7 @@ jobs:
           include-hidden-files: true
 
       - name: Upload coverage data
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         if: always()
         with:
           name: backend-coverage-${{ matrix.shard }}
@@ -414,14 +414,14 @@ jobs:
           poetry run coverage report --fail-under=80
 
       - name: Upload combined coverage report
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: backend-coverage-report
           path: backend/htmlcov/
           retention-days: 7
 
       - name: Upload coverage percentage
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: backend-coverage-percentage
           path: backend/coverage-percentage.txt
