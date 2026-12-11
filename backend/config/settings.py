@@ -191,23 +191,17 @@ if DEBUG:
 else:
     CSRF_TRUSTED_ORIGINS = [f"https://{domain}" for domain in CURRENT_DOMAINS.values()]
 
-# Cookie names are set per environment. Staging and production both live under
-# the shared parent cookie domain (.dbca.wa.gov.au), so they now use different
-# names; otherwise a user who visits both would have one environment's cookies
-# overwrite the other's. Production keeps the historical names so existing
-# sessions aren't disrupted; other environments use a distinct prefix.
-# Development runs on a separate host (127.0.0.1) and can't collide, but is
-# named distinctly for consistency.
-# NOTE: Though we have not encountered any real issues with the previous approach, the session-name prefix/split is a good direction.
-# It stops staging and production sessions between apps from overwriting each other.
-# The CSRF split is additional hardening;
-# a shared CSRF cookie was already safe, because Django validates the submitted
-# token against the cookie value. Production is unaffected; staging and
-# development need a one-time re-login because their cookie names changed.
+# Cookie names are set per environment so staging and production cookies on the
+# shared parent domain (.dbca.wa.gov.au) cannot overwrite each other.
 #
-# Only the cookie NAMES change in this block. The CSRF header name
-# (X-CSRFToken) is unchanged, so the frontend submits the token identically
-# everywhere; it just reads it from the environment-specific cookie.
+# The CSRF cookie stays on the parent domain because the profiles host must read
+# it to submit changes. The session cookie is host-only and carries the __Host-
+# prefix in staging and production: browsers then reject it unless it is Secure,
+# has Path=/ and has no Domain attribute, so a sibling subdomain cannot set or
+# overwrite it. Development runs on plain http, where browsers refuse __Host-
+# cookies, so it keeps an unprefixed name.
+#
+# The CSRF header name (X-CSRFToken) is the same everywhere.
 CSRF_COOKIE_NAMES = {
     "development": "spms_dev_csrf",
     "staging": "spms_test_csrf",
@@ -217,10 +211,25 @@ CSRF_COOKIE_NAME = CSRF_COOKIE_NAMES.get(ENVIRONMENT, "spmscsrf")
 
 SESSION_COOKIE_NAMES = {
     "development": "spms_dev_sessionid",
-    "staging": "spms_test_sessionid",
-    "production": "spms_sessionid",
+    "staging": "__Host-spms_test_sessionid",
+    "production": "__Host-spms_sessionid",
 }
 SESSION_COOKIE_NAME = SESSION_COOKIE_NAMES.get(ENVIRONMENT, "spms_sessionid")
+# Former parent-domain session cookie for this environment, expired and
+# invalidated when presented. Each environment retires only its own name, so
+# a visit to staging never clears the production cookie, or the reverse.
+LEGACY_SESSION_COOKIE_NAMES_BY_ENVIRONMENT = {
+    "staging": ["spms_test_sessionid"],
+    "production": ["spms_sessionid"],
+}
+LEGACY_SESSION_COOKIE_NAMES = (
+    [] if DEBUG else LEGACY_SESSION_COOKIE_NAMES_BY_ENVIRONMENT.get(ENVIRONMENT, [])
+)
+LEGACY_SESSION_COOKIE_DOMAIN = ".dbca.wa.gov.au"
+# Origins allowed to make cross-origin requests. Matches the CSRF trusted origins.
+# With REQUEST_ORIGIN_ENFORCE off, unlisted origins are logged but still served.
+REQUEST_ORIGIN_ALLOWLIST = list(CSRF_TRUSTED_ORIGINS)
+REQUEST_ORIGIN_ENFORCE = env.bool("REQUEST_ORIGIN_ENFORCE", default=False)
 
 CORS_ALLOW_CREDENTIALS = True
 CORS_ALLOW_METHODS = [
@@ -250,7 +259,8 @@ if DEBUG:
 
 if not DEBUG:
     # Secure cookie configuration for staging and production
-    SESSION_COOKIE_DOMAIN = ".dbca.wa.gov.au"
+    # No SESSION_COOKIE_DOMAIN: the session cookie must stay host-only (__Host-).
+    SESSION_COOKIE_PATH = "/"
     CSRF_COOKIE_DOMAIN = ".dbca.wa.gov.au"
 
     # Both SPMS hosts share the .dbca.wa.gov.au site, so Lax cookies should still flow
@@ -309,12 +319,15 @@ CUSTOM_APPS = [
 INSTALLED_APPS = SYSTEM_APPS + THIRD_PARTY_APPS + CUSTOM_APPS
 
 MIDDLEWARE = [
+    "config.middleware.OriginAllowListMiddleware",
     "corsheaders.middleware.CorsMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "config.middleware.MediaCacheMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "config.middleware.LegacySessionCookieMiddleware",
+    "config.middleware.ApiResponseAuditMiddleware",
     "config.dbca_middleware.DBCAMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
