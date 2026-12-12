@@ -194,18 +194,19 @@ else:
 # Cookie names are set per environment so staging and production cookies on the
 # shared parent domain (.dbca.wa.gov.au) cannot overwrite each other.
 #
-# The CSRF cookie stays on the parent domain because the profiles host must read
-# it to submit changes. The session cookie is host-only and carries the __Host-
-# prefix in staging and production: browsers then reject it unless it is Secure,
-# has Path=/ and has no Domain attribute, so a sibling subdomain cannot set or
-# overwrite it. Development runs on plain http, where browsers refuse __Host-
-# cookies, so it keeps an unprefixed name.
+# The session and CSRF cookies are host-only and carry the __Host- prefix in
+# staging and production: browsers then reject them unless they are Secure, have
+# Path=/ and have no Domain attribute, so a sibling subdomain neither receives
+# them nor can set or overwrite them. The profiles host cannot read the CSRF
+# cookie; it takes the token from the JSON body of the users/log-in GET and
+# sends it in the X-CSRFToken header. Development runs on plain http, where
+# browsers refuse __Host- cookies, so it keeps unprefixed names.
 #
 # The CSRF header name (X-CSRFToken) is the same everywhere.
 CSRF_COOKIE_NAMES = {
     "development": "spms_dev_csrf",
-    "staging": "spms_test_csrf",
-    "production": "spmscsrf",
+    "staging": "__Host-spms_test_csrf",
+    "production": "__Host-spmscsrf",
 }
 CSRF_COOKIE_NAME = CSRF_COOKIE_NAMES.get(ENVIRONMENT, "spmscsrf")
 
@@ -226,6 +227,15 @@ LEGACY_SESSION_COOKIE_NAMES = (
     [] if DEBUG else LEGACY_SESSION_COOKIE_NAMES_BY_ENVIRONMENT.get(ENVIRONMENT, [])
 )
 LEGACY_SESSION_COOKIE_DOMAIN = ".dbca.wa.gov.au"
+# Former parent-domain CSRF cookie for this environment, expired when presented.
+# Scoped per environment in the same way as the session cookie names.
+LEGACY_CSRF_COOKIE_NAMES_BY_ENVIRONMENT = {
+    "staging": ["spms_test_csrf"],
+    "production": ["spmscsrf"],
+}
+LEGACY_CSRF_COOKIE_NAMES = (
+    [] if DEBUG else LEGACY_CSRF_COOKIE_NAMES_BY_ENVIRONMENT.get(ENVIRONMENT, [])
+)
 # Origins allowed to make cross-origin requests. Matches the CSRF trusted origins.
 # With REQUEST_ORIGIN_ENFORCE off, unlisted origins are logged but still served.
 REQUEST_ORIGIN_ALLOWLIST = list(CSRF_TRUSTED_ORIGINS)
@@ -261,7 +271,8 @@ if not DEBUG:
     # Secure cookie configuration for staging and production
     # No SESSION_COOKIE_DOMAIN: the session cookie must stay host-only (__Host-).
     SESSION_COOKIE_PATH = "/"
-    CSRF_COOKIE_DOMAIN = ".dbca.wa.gov.au"
+    # No CSRF_COOKIE_DOMAIN: the CSRF cookie must stay host-only (__Host-).
+    CSRF_COOKIE_PATH = "/"
 
     # Both SPMS hosts share the .dbca.wa.gov.au site, so Lax cookies should still flow
     # between them while being withheld from requests initiated by other sites
@@ -327,6 +338,7 @@ MIDDLEWARE = [
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "config.middleware.LegacySessionCookieMiddleware",
+    "config.middleware.LegacyCsrfCookieMiddleware",
     "config.middleware.ApiResponseAuditMiddleware",
     "config.dbca_middleware.DBCAMiddleware",
     "django.middleware.common.CommonMiddleware",

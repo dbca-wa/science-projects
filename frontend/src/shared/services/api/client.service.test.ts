@@ -1,7 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import Cookie from "js-cookie";
 import { ApiClientService } from "./client.service";
-import { AUTH_COOKIES, getCsrfCookieName } from "@/shared/constants";
 
 /**
  * API Client tests.
@@ -13,9 +11,15 @@ import { AUTH_COOKIES, getCsrfCookieName } from "@/shared/constants";
  */
 
 // Minimal shapes for the values the interceptors actually touch.
-type RequestConfigLike = { headers: Record<string, string> };
+type RequestConfigLike = {
+	method?: string;
+	headers: Record<string, string>;
+	_csrfRetried?: boolean;
+	_csrfTokenFetch?: boolean;
+};
 type ResponseLike = { data: unknown; status?: number };
 type AxiosErrorLike = {
+	config?: RequestConfigLike;
 	response?: { status: number; data?: unknown };
 	request?: unknown;
 	message?: string;
@@ -32,7 +36,6 @@ const { mockInstance, captured } = vi.hoisted(() => {
 			rejected: undefined as unknown,
 		},
 	};
-
 	const mockInstance = {
 		interceptors: {
 			request: {
@@ -53,8 +56,8 @@ const { mockInstance, captured } = vi.hoisted(() => {
 		put: vi.fn(),
 		patch: vi.fn(),
 		delete: vi.fn(),
+		request: vi.fn(),
 	};
-
 	return { mockInstance, captured };
 });
 
@@ -63,62 +66,124 @@ vi.mock("axios", () => ({
 		create: () => mockInstance,
 	},
 }));
-
-vi.mock("js-cookie");
 vi.mock("@/shared/services/logger.service");
 
-// js-cookie is auto-mocked. Alias Cookie.get with a loose mock type so
-// mockReturnValue accepts our values (its real typing is overloaded).
-const mockCookieGet = Cookie.get as ReturnType<typeof vi.fn>;
+const TOKEN_ENDPOINT = "users/log-in";
+const CSRF_FAILURE = {
+	detail:
+		"CSRF Failed: CSRF token from the 'X-Csrftoken' HTTP header incorrect.",
+};
 
 // Typed accessors for the captured interceptor handlers.
-const runRequest = (config: RequestConfigLike): RequestConfigLike =>
-	(captured.request.fulfilled as (c: RequestConfigLike) => RequestConfigLike)(
-		config
-	);
-
+const runRequest = (config: RequestConfigLike): Promise<RequestConfigLike> =>
+	(
+		captured.request.fulfilled as (
+			c: RequestConfigLike
+		) => Promise<RequestConfigLike>
+	)(config);
 const runRequestError = (error: unknown): Promise<unknown> =>
 	(captured.request.rejected as (e: unknown) => Promise<unknown>)(error);
-
 const runResponse = (response: ResponseLike): ResponseLike =>
 	(captured.response.fulfilled as (r: ResponseLike) => ResponseLike)(response);
-
 const runResponseError = (error: AxiosErrorLike): Promise<unknown> =>
 	(captured.response.rejected as (e: AxiosErrorLike) => Promise<unknown>)(
 		error
 	);
+
+const tokenResponse = (token: string) => ({ data: { csrfToken: token } });
 
 describe("ApiClientService", () => {
 	let client: ApiClientService;
 
 	beforeEach(() => {
 		vi.clearAllMocks();
-		mockCookieGet.mockReturnValue(undefined);
+		mockInstance.get.mockReset();
+		mockInstance.request.mockReset();
+		mockInstance.get.mockResolvedValue(tokenResponse("token-1"));
 		// Reconstructing re-registers the interceptors against this instance.
 		client = new ApiClientService();
 	});
 
-	describe("request interceptor", () => {
-		it("adds the X-CSRFToken header when the CSRF cookie exists", () => {
-			mockCookieGet.mockReturnValue("csrf-token-123");
+	describe("request interceptor - CSRF token", () => {
+		it("fetches the token before the first unsafe request and attaches it", async () => {
+			const config = await runRequest({ method: "post", headers: {} });
 
-			const config = runRequest({ headers: {} });
-
-			expect(config.headers["X-CSRFToken"]).toBe("csrf-token-123");
-			expect(Cookie.get).toHaveBeenCalledWith(getCsrfCookieName());
+			expect(config.headers["X-CSRFToken"]).toBe("token-1");
+			expect(mockInstance.get).toHaveBeenCalledTimes(1);
+			expect(mockInstance.get).toHaveBeenCalledWith(
+				TOKEN_ENDPOINT,
+				expect.objectContaining({ _csrfTokenFetch: true })
+			);
 		});
 
-		it("clears stale cookies and sets no header when CSRF is missing", () => {
-			mockCookieGet.mockReturnValue(undefined);
+		it("reuses the held token for later unsafe requests", async () => {
+			await runRequest({ method: "post", headers: {} });
+			const config = await runRequest({ method: "delete", headers: {} });
 
-			const config = runRequest({ headers: {} });
+			expect(config.headers["X-CSRFToken"]).toBe("token-1");
+			expect(mockInstance.get).toHaveBeenCalledTimes(1);
+		});
+
+		it.each(["get", "head", "options"])(
+			"sends no token and fetches nothing for %s",
+			async (method) => {
+				const config = await runRequest({ method, headers: {} });
+
+				expect(config.headers["X-CSRFToken"]).toBeUndefined();
+				expect(mockInstance.get).not.toHaveBeenCalled();
+			}
+		);
+
+		it("treats a missing method as a safe GET", async () => {
+			const config = await runRequest({ headers: {} });
 
 			expect(config.headers["X-CSRFToken"]).toBeUndefined();
-			expect(Cookie.remove).toHaveBeenCalledWith(AUTH_COOKIES.LEGACY_CSRF);
+			expect(mockInstance.get).not.toHaveBeenCalled();
+		});
+
+		it("shares one token fetch between concurrent unsafe requests", async () => {
+			const [first, second] = await Promise.all([
+				runRequest({ method: "post", headers: {} }),
+				runRequest({ method: "put", headers: {} }),
+			]);
+
+			expect(first.headers["X-CSRFToken"]).toBe("token-1");
+			expect(second.headers["X-CSRFToken"]).toBe("token-1");
+			expect(mockInstance.get).toHaveBeenCalledTimes(1);
+		});
+
+		it("rejects the write when the token response is malformed", async () => {
+			mockInstance.get.mockResolvedValue({ data: { ok: "CSRF cookie set" } });
+
+			await expect(runRequest({ method: "post", headers: {} })).rejects.toThrow(
+				"malformed"
+			);
+		});
+
+		it("fetches a new token after clearCsrfToken", async () => {
+			await runRequest({ method: "post", headers: {} });
+			client.clearCsrfToken();
+			mockInstance.get.mockResolvedValue(tokenResponse("token-2"));
+
+			const config = await runRequest({ method: "post", headers: {} });
+
+			expect(config.headers["X-CSRFToken"]).toBe("token-2");
+			expect(mockInstance.get).toHaveBeenCalledTimes(2);
+		});
+
+		it("replaces the held token on refreshCsrfToken", async () => {
+			await runRequest({ method: "post", headers: {} });
+			mockInstance.get.mockResolvedValue(tokenResponse("token-2"));
+
+			await expect(client.refreshCsrfToken()).resolves.toBe("token-2");
+			const config = await runRequest({ method: "post", headers: {} });
+
+			expect(config.headers["X-CSRFToken"]).toBe("token-2");
 		});
 
 		it("rejects with the original error from the request error handler", async () => {
 			const error = new Error("request setup failed");
+
 			await expect(runRequestError(error)).rejects.toBe(error);
 		});
 	});
@@ -126,12 +191,90 @@ describe("ApiClientService", () => {
 	describe("response interceptor - success", () => {
 		it("passes successful responses through unchanged", () => {
 			const response = { data: { value: 1 }, status: 200 };
+
 			expect(runResponse(response)).toBe(response);
 		});
 	});
 
+	describe("response interceptor - CSRF failure", () => {
+		it("refetches the token and replays the request once", async () => {
+			await runRequest({ method: "post", headers: {} });
+			mockInstance.get.mockResolvedValue(tokenResponse("token-2"));
+			mockInstance.request.mockResolvedValue({ data: { saved: true } });
+			const config: RequestConfigLike = { method: "post", headers: {} };
+
+			const result = await runResponseError({
+				config,
+				response: { status: 403, data: CSRF_FAILURE },
+			});
+
+			expect(result).toEqual({ data: { saved: true } });
+			expect(mockInstance.get).toHaveBeenCalledTimes(2);
+			expect(mockInstance.request).toHaveBeenCalledTimes(1);
+			expect(mockInstance.request).toHaveBeenCalledWith(config);
+			expect(config._csrfRetried).toBe(true);
+			// The replay passes back through the request interceptor
+			const replayed = await runRequest(config);
+			expect(replayed.headers["X-CSRFToken"]).toBe("token-2");
+		});
+
+		it("does not log the user out on a CSRF failure", async () => {
+			const dispatchSpy = vi
+				.spyOn(window, "dispatchEvent")
+				.mockReturnValue(true);
+			mockInstance.request.mockResolvedValue({ data: {} });
+
+			await runResponseError({
+				config: { method: "post", headers: {} },
+				response: { status: 403, data: CSRF_FAILURE },
+			});
+
+			expect(dispatchSpy).not.toHaveBeenCalled();
+			dispatchSpy.mockRestore();
+		});
+
+		it("surfaces a second CSRF failure without retrying again", async () => {
+			const config: RequestConfigLike = { method: "post", headers: {} };
+			const failure = { config, response: { status: 403, data: CSRF_FAILURE } };
+			// Every replay fails the same way, as it would if the server kept refusing.
+			mockInstance.request.mockImplementation(() => runResponseError(failure));
+
+			await expect(runResponseError(failure)).rejects.toMatchObject({
+				status: 403,
+			});
+
+			expect(mockInstance.request).toHaveBeenCalledTimes(1);
+			expect(mockInstance.get).toHaveBeenCalledTimes(1);
+		});
+
+		it("does not retry a request already marked as retried", async () => {
+			await expect(
+				runResponseError({
+					config: { method: "post", headers: {}, _csrfRetried: true },
+					response: { status: 403, data: CSRF_FAILURE },
+				})
+			).rejects.toMatchObject({ status: 403 });
+
+			expect(mockInstance.request).not.toHaveBeenCalled();
+		});
+
+		it("surfaces the original error when the token refresh fails", async () => {
+			mockInstance.get.mockRejectedValue({ status: 0, message: "offline" });
+
+			await expect(
+				runResponseError({
+					config: { method: "post", headers: {} },
+					response: { status: 403, data: CSRF_FAILURE },
+				})
+			).rejects.toMatchObject({ status: 403 });
+
+			expect(mockInstance.request).not.toHaveBeenCalled();
+		});
+	});
+
 	describe("response interceptor - authentication handling", () => {
-		it("logs out on 401 and clears the cookies it can reach", async () => {
+		it("logs out on 401 and drops the held token", async () => {
+			await runRequest({ method: "post", headers: {} });
 			const dispatchSpy = vi
 				.spyOn(window, "dispatchEvent")
 				.mockReturnValue(true);
@@ -140,12 +283,11 @@ describe("ApiClientService", () => {
 				runResponseError({ response: { status: 401, data: {} } })
 			).rejects.toMatchObject({ status: 401 });
 
-			expect(Cookie.remove).toHaveBeenCalledWith(getCsrfCookieName());
-			expect(Cookie.remove).toHaveBeenCalledWith(AUTH_COOKIES.LEGACY_CSRF);
-
 			const event = dispatchSpy.mock.calls[0]?.[0] as CustomEvent;
 			expect(event.type).toBe("auth:unauthorised");
-
+			// The next write must fetch a new token
+			await runRequest({ method: "post", headers: {} });
+			expect(mockInstance.get).toHaveBeenCalledTimes(2);
 			dispatchSpy.mockRestore();
 		});
 
@@ -164,25 +306,28 @@ describe("ApiClientService", () => {
 			dispatchSpy.mockRestore();
 		});
 
-		it("logs out on 403 when the CSRF cookie is missing (session expired)", async () => {
-			mockCookieGet.mockReturnValue(undefined);
+		it("logs out on an unauthenticated 403 (session expired)", async () => {
 			const dispatchSpy = vi
 				.spyOn(window, "dispatchEvent")
 				.mockReturnValue(true);
 
 			await expect(
 				runResponseError({
-					response: { status: 403, data: { detail: "Forbidden" } },
+					config: { method: "post", headers: {} },
+					response: {
+						status: 403,
+						data: { detail: "Authentication credentials were not provided." },
+					},
 				})
 			).rejects.toMatchObject({ status: 403 });
 
-			expect(Cookie.remove).toHaveBeenCalledWith(getCsrfCookieName());
-			expect(Cookie.remove).toHaveBeenCalledWith(AUTH_COOKIES.LEGACY_CSRF);
+			const event = dispatchSpy.mock.calls[0]?.[0] as CustomEvent;
+			expect(event.type).toBe("auth:unauthorised");
+			expect(mockInstance.request).not.toHaveBeenCalled();
 			dispatchSpy.mockRestore();
 		});
 
-		it("does NOT log out on 403 when the CSRF cookie exists (permission denied)", async () => {
-			mockCookieGet.mockReturnValue("csrf-token-123");
+		it("does NOT log out on a permission-denied 403", async () => {
 			const dispatchSpy = vi
 				.spyOn(window, "dispatchEvent")
 				.mockReturnValue(true);
@@ -191,15 +336,56 @@ describe("ApiClientService", () => {
 				runResponseError({
 					response: {
 						status: 403,
-						data: { detail: "You do not have permission." },
+						data: {
+							detail: "You do not have permission to perform this action.",
+						},
 					},
 				})
 			).rejects.toMatchObject({
 				status: 403,
-				message: "You do not have permission.",
+				message: "You do not have permission to perform this action.",
 			});
 
-			expect(Cookie.remove).not.toHaveBeenCalled();
+			expect(dispatchSpy).not.toHaveBeenCalled();
+			dispatchSpy.mockRestore();
+		});
+
+		it("does NOT log out on an origin rejection 403", async () => {
+			const dispatchSpy = vi
+				.spyOn(window, "dispatchEvent")
+				.mockReturnValue(true);
+
+			await expect(
+				runResponseError({
+					response: { status: 403, data: { detail: "Origin not permitted." } },
+				})
+			).rejects.toMatchObject({ status: 403 });
+
+			expect(dispatchSpy).not.toHaveBeenCalled();
+			dispatchSpy.mockRestore();
+		});
+
+		it("does NOT log out when the token fetch itself fails", async () => {
+			const dispatchSpy = vi
+				.spyOn(window, "dispatchEvent")
+				.mockReturnValue(true);
+
+			await expect(
+				runResponseError({
+					config: { headers: {}, _csrfTokenFetch: true },
+					response: { status: 401, data: {} },
+				})
+			).rejects.toMatchObject({ status: 401 });
+			await expect(
+				runResponseError({
+					config: { headers: {}, _csrfTokenFetch: true },
+					response: {
+						status: 403,
+						data: { detail: "Authentication credentials were not provided." },
+					},
+				})
+			).rejects.toMatchObject({ status: 403 });
+
 			expect(dispatchSpy).not.toHaveBeenCalled();
 			dispatchSpy.mockRestore();
 		});
@@ -215,7 +401,6 @@ describe("ApiClientService", () => {
 				})
 			).rejects.toMatchObject({ status: 500 });
 
-			expect(Cookie.remove).not.toHaveBeenCalled();
 			expect(dispatchSpy).not.toHaveBeenCalled();
 			dispatchSpy.mockRestore();
 		});
@@ -229,7 +414,6 @@ describe("ApiClientService", () => {
 				runResponseError({ request: {}, message: "Network Error" })
 			).rejects.toMatchObject({ status: 0 });
 
-			expect(Cookie.remove).not.toHaveBeenCalled();
 			expect(dispatchSpy).not.toHaveBeenCalled();
 			dispatchSpy.mockRestore();
 		});

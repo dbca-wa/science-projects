@@ -3,10 +3,10 @@ import axios, {
 	type AxiosRequestConfig,
 	type AxiosResponse,
 	type AxiosError,
+	type InternalAxiosRequestConfig,
 } from "axios";
-import Cookie from "js-cookie";
 import { logger } from "@/shared/services/logger.service";
-import { AUTH_COOKIES, getCsrfCookieName } from "@/shared/constants";
+import { CSRF_TOKEN_ENDPOINT } from "@/shared/constants";
 import { API_CONFIG } from "./config";
 import type { DjangoErrorResponse } from "@/shared/types/api.types";
 import {
@@ -21,9 +21,42 @@ export interface ApiError {
 	fieldErrors?: Record<string, string[]>;
 }
 
+/** Request config carrying the client's own bookkeeping flags. */
+type ManagedRequestConfig = InternalAxiosRequestConfig & {
+	/** Set on the single replay after a CSRF failure so it can never loop. */
+	_csrfRetried?: boolean;
+	/** Set on the token fetch so its failure never triggers a logout. */
+	_csrfTokenFetch?: boolean;
+};
+
+const SAFE_METHODS = ["GET", "HEAD", "OPTIONS"];
+const CSRF_FAILURE_PREFIX = "CSRF Failed";
+const SESSION_EXPIRED_DETAIL = "Authentication credentials were not provided.";
+
+const isCsrfTokenResponse = (value: unknown): value is { csrfToken: string } =>
+	typeof value === "object" &&
+	value !== null &&
+	"csrfToken" in value &&
+	typeof value.csrfToken === "string" &&
+	value.csrfToken.length > 0;
+
+const getDetail = (data: unknown): string | null =>
+	typeof data === "object" &&
+	data !== null &&
+	"detail" in data &&
+	typeof data.detail === "string"
+		? data.detail
+		: null;
+
 export class ApiClientService {
 	private client: AxiosInstance;
 	private onUnauthorised: (() => void) | null = null;
+	/**
+	 * CSRF token held in memory only. The CSRF cookie is host-only, so a page
+	 * on the profiles host cannot read it; the token comes from the API instead.
+	 */
+	private csrfToken: string | null = null;
+	private csrfTokenRequest: Promise<string> | null = null;
 
 	constructor() {
 		this.client = axios.create({
@@ -36,19 +69,54 @@ export class ApiClientService {
 		this.setupInterceptors();
 	}
 
-	private setupInterceptors(): void {
-		// Request interceptor to add CSRF token
-		this.client.interceptors.request.use(
-			(config) => {
-				const csrfToken = Cookie.get(getCsrfCookieName());
-
-				if (csrfToken) {
-					config.headers["X-CSRFToken"] = csrfToken;
-				} else {
-					// Clean up a stale legacy CSRF cookie if the token is missing
-					Cookie.remove(AUTH_COOKIES.LEGACY_CSRF);
+	/**
+	 * Fetches the current CSRF token from the API. Concurrent callers share one
+	 * request unless a refresh is forced (for example after a session change).
+	 */
+	private fetchCsrfToken(force: boolean): Promise<string> {
+		if (!force) {
+			if (this.csrfToken) return Promise.resolve(this.csrfToken);
+			if (this.csrfTokenRequest) return this.csrfTokenRequest;
+		}
+		const config: AxiosRequestConfig & { _csrfTokenFetch: boolean } = {
+			_csrfTokenFetch: true,
+		};
+		const request: Promise<string> = this.client
+			.get<unknown>(CSRF_TOKEN_ENDPOINT, config)
+			.then((response) => {
+				if (!isCsrfTokenResponse(response.data)) {
+					throw new Error("CSRF token response was malformed");
 				}
+				this.csrfToken = response.data.csrfToken;
+				return response.data.csrfToken;
+			})
+			.finally(() => {
+				if (this.csrfTokenRequest === request) {
+					this.csrfTokenRequest = null;
+				}
+			});
+		this.csrfTokenRequest = request;
+		return request;
+	}
 
+	/** Fetches a fresh CSRF token, replacing any held one. */
+	async refreshCsrfToken(): Promise<string> {
+		return this.fetchCsrfToken(true);
+	}
+
+	/** Discards the held CSRF token so the next write fetches a new one. */
+	clearCsrfToken(): void {
+		this.csrfToken = null;
+	}
+
+	private setupInterceptors(): void {
+		// Request interceptor to add the CSRF token to unsafe methods
+		this.client.interceptors.request.use(
+			async (config) => {
+				const method = (config.method ?? "get").toUpperCase();
+				if (!SAFE_METHODS.includes(method)) {
+					config.headers["X-CSRFToken"] = await this.fetchCsrfToken(false);
+				}
 				return config;
 			},
 			(error) => {
@@ -62,23 +130,40 @@ export class ApiClientService {
 			async (error: AxiosError) => {
 				if (error.response) {
 					const status = error.response.status;
-
+					const config = error.config as ManagedRequestConfig | undefined;
 					switch (status) {
 						case 401:
+							if (config?._csrfTokenFetch) break;
 							logger.warn("Unauthorised access (401) - triggering logout");
 							await this.handleUnauthorised();
 							break;
-						case 403:
+						case 403: {
 							logger.error("Access forbidden (403)", {
 								data: error.response.data,
 							});
-							// Only trigger unauthorised for session expiry (not permission denied)
-							// A 403 with no CSRF cookie means session expired
-							if (!Cookie.get(getCsrfCookieName())) {
-								logger.warn("No CSRF cookie with 403 - session expired");
+							if (config?._csrfTokenFetch) break;
+							const detail = getDetail(error.response.data);
+							if (detail?.startsWith(CSRF_FAILURE_PREFIX)) {
+								// The held token is stale (for example after a session
+								// change). Replay the request once with a fresh token.
+								if (!config || config._csrfRetried) break;
+								config._csrfRetried = true;
+								try {
+									await this.fetchCsrfToken(true);
+								} catch {
+									logger.warn("CSRF token refresh failed");
+									break;
+								}
+								return this.client.request(config);
+							}
+							// Only an unauthenticated 403 means the session expired. A
+							// permission-denied 403 must not log the user out.
+							if (detail === SESSION_EXPIRED_DETAIL) {
+								logger.warn("Unauthenticated 403 - session expired");
 								await this.handleUnauthorised();
 							}
 							break;
+						}
 						case 404:
 							logger.error("Resource not found", {
 								data: error.response.data,
@@ -100,17 +185,15 @@ export class ApiClientService {
 				} else {
 					logger.error("Request error", { message: error.message });
 				}
-
 				throw this.createApiError(error);
 			}
 		);
 	}
 
 	private async handleUnauthorised(): Promise<void> {
-		// Only the readable CSRF cookies can be cleared here. The session
-		// cookie is HttpOnly and is expired by the backend on logout.
-		Cookie.remove(getCsrfCookieName());
-		Cookie.remove(AUTH_COOKIES.LEGACY_CSRF);
+		// The held token belongs to the ended session. The session cookie is
+		// HttpOnly and is expired by the backend on logout.
+		this.csrfToken = null;
 
 		// Dispatch event that authStore listens to
 		window.dispatchEvent(new CustomEvent("auth:unauthorised"));

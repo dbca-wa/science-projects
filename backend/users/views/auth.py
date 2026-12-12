@@ -22,9 +22,15 @@ class Login(APIView):
     permission_classes = [AllowAny]
 
     def get(self, request):
-        """Return a fresh CSRF token cookie for the login form"""
-        get_token(request)
-        return Response({"ok": "CSRF cookie set"})
+        """
+        Set the CSRF cookie and return the current token.
+
+        Clients on a host that cannot read the cookie send the returned token in
+        the X-CSRFToken header. The response must never be cached.
+        """
+        response = Response({"ok": "CSRF cookie set", "csrfToken": get_token(request)})
+        response["Cache-Control"] = "no-store"
+        return response
 
     def post(self, request):
         settings.LOGGER.info(

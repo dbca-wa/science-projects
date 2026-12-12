@@ -103,6 +103,33 @@ class LegacySessionCookieMiddleware:
         return response
 
 
+class LegacyCsrfCookieMiddleware:
+    """
+    Retire the old parent-domain CSRF cookie.
+
+    The CSRF cookie used to be set on the shared parent domain, which sent it to
+    every sibling server. When a request still carries a legacy name for this
+    environment, the cookie is expired on the domain and path that set it. The
+    CSRF cookie holds no server-side state, so nothing else is deleted. Each
+    environment lists only its own legacy name.
+    """
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        response = self.get_response(request)
+        for name in settings.LEGACY_CSRF_COOKIE_NAMES:
+            if name != settings.CSRF_COOKIE_NAME and name in request.COOKIES:
+                response.delete_cookie(
+                    name,
+                    path="/",
+                    domain=settings.LEGACY_SESSION_COOKIE_DOMAIN,
+                    samesite=settings.CSRF_COOKIE_SAMESITE,
+                )
+        return response
+
+
 class ApiResponseAuditMiddleware:
     """
     Log denied and throttled responses and harden /api/ responses.

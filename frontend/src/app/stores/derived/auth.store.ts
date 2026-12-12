@@ -2,10 +2,8 @@ import type { IUserMe } from "@/shared/types/user.types";
 import { BaseStore, type BaseStoreState } from "@/app/stores/base.store";
 import { logger } from "@/shared/services/logger.service";
 import { makeObservable, observable, computed, action } from "mobx";
-import Cookie from "js-cookie";
 import { getSSOMe } from "@/features/auth/services/auth.service";
-import type { ApiError } from "@/shared/services/api/client.service";
-import { AUTH_COOKIES, getCsrfCookieName } from "@/shared/constants";
+import { apiClient, type ApiError } from "@/shared/services/api/client.service";
 
 interface AuthStoreState extends BaseStoreState {
 	isAuthenticated: boolean;
@@ -63,13 +61,11 @@ export class AuthStore extends BaseStore<AuthStoreState> {
 	 */
 	setUser(user: IUserMe | null) {
 		this.user = user;
-		const hasCsrf = !!Cookie.get(getCsrfCookieName());
-		this.state.isAuthenticated = !!user || hasCsrf;
+		this.state.isAuthenticated = !!user;
 	}
 
 	/**
-	 * Initialises auth store by checking for existing session cookies
-	 * and validating the session with the backend.
+	 * Initialises auth store by validating the session with the backend.
 	 *
 	 * IMPORTANT: This method calls getSSOMe() directly rather than using a
 	 * TanStack Query hook. This is intentional — the auth store initialises
@@ -85,30 +81,15 @@ export class AuthStore extends BaseStore<AuthStoreState> {
 	 * auth into the React tree would require rendering a loading state before
 	 * any route content, adding complexity for no practical benefit.
 	 *
-	 * Note: sessionid cookie is HttpOnly and cannot be read by JavaScript.
-	 * We check for the CSRF token to infer potential authentication state,
-	 * then validate with the backend to confirm.
+	 * Neither the session cookie (HttpOnly) nor the CSRF cookie (host-only, so
+	 * unreadable from the profiles host) can be used to infer a session. The
+	 * GET users/me call is the single source of truth.
 	 */
 	async initialise() {
-		const hasCsrf = !!Cookie.get(getCsrfCookieName());
+		logger.info("Auth store initialising");
 
-		logger.info("Auth store initialising", {
-			hasCsrf,
-		});
-
-		if (!hasCsrf && import.meta.env.DEV) {
-			// In local dev, no CSRF means definitely not authenticated
-			// (there's no SSO middleware to establish a session)
-			this.state.isAuthenticated = false;
-			this.state.initialised = true;
-			logger.info("No CSRF token - not authenticated");
-			return;
-		}
-
-		// In production/staging: always attempt to validate with the backend.
-		// The SSO middleware will authenticate the user on the first request
-		// and set session + CSRF cookies even if none exist yet.
-		// With CSRF present: validate the existing session is still valid.
+		// Always validate with the backend. The SSO middleware authenticates the
+		// user on the first request and sets the session cookie if none exists.
 		try {
 			const user = await getSSOMe();
 			this.user = user;
@@ -131,7 +112,7 @@ export class AuthStore extends BaseStore<AuthStoreState> {
 					});
 					this.logout();
 				} else {
-					// Other API error - assume not authenticated but don't clear cookies
+					// Other API error - assume not authenticated
 					logger.error("Session validation error", {
 						status: apiError.status,
 						message: apiError.message,
@@ -157,19 +138,18 @@ export class AuthStore extends BaseStore<AuthStoreState> {
 	 */
 	login() {
 		this.state.isAuthenticated = true;
-		logger.info("User flagged as logged in (cookies present)");
+		logger.info("User flagged as logged in");
 	}
 
 	/**
-	 * Logs out user and clears all session cookies.
+	 * Logs out user and discards the in-memory CSRF token.
 	 */
 	logout() {
 		this.state.isAuthenticated = false;
 		this.user = null;
-		// Only the readable CSRF cookies can be cleared here. The session
-		// cookie is HttpOnly and is expired by the backend on logout.
-		Cookie.remove(getCsrfCookieName());
-		Cookie.remove(AUTH_COOKIES.LEGACY_CSRF);
+		// The session cookie is HttpOnly and is expired by the backend on logout.
+		// The in-memory CSRF token belongs to the ended session.
+		apiClient.clearCsrfToken();
 		logger.info("User logged out");
 	}
 

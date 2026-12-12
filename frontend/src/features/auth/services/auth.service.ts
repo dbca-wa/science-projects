@@ -14,14 +14,15 @@ const isApiError = (error: unknown): error is ApiError =>
 
 /**
  * Login with username and password.
- * Fetches a fresh CSRF cookie first (in case the session was cleared).
+ * Fetches a fresh CSRF token first (in case the session was cleared), and
+ * again after signing in because Django rotates the token on login.
  */
 export const logInOrdinary = async ({
 	username,
 	password,
 }: LoginFormData): Promise<IUsernameLoginSuccess> => {
-	// Ensure a CSRF cookie exists before POSTing
-	await apiClient.get(AUTH_ENDPOINTS.LOGIN);
+	// Ensure a CSRF cookie and an in-memory token exist before POSTing
+	await apiClient.refreshCsrfToken();
 
 	let response: IUsernameLoginSuccess;
 	try {
@@ -43,6 +44,9 @@ export const logInOrdinary = async ({
 		throw new Error(INVALID_CREDENTIALS_MESSAGE);
 	}
 
+	// The session has changed, so the earlier token is no longer valid
+	await apiClient.refreshCsrfToken();
+
 	return response;
 };
 
@@ -52,9 +56,12 @@ export const logInOrdinary = async ({
  * that must be navigated to in order to terminate the SSO session.
  */
 export const logOut = async () => {
-	return apiClient.post<{ ok?: string; logoutUrl?: string }>(
+	const response = await apiClient.post<{ ok?: string; logoutUrl?: string }>(
 		AUTH_ENDPOINTS.LOGOUT
 	);
+	// Django rotates the token on logout, so the held one is stale
+	apiClient.clearCsrfToken();
+	return response;
 };
 
 /**

@@ -1,20 +1,22 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { AuthStore } from "./auth.store";
 import { getSSOMe } from "@/features/auth/services/auth.service";
-import Cookie from "js-cookie";
 import { logger } from "@/shared/services/logger.service";
-import { getCsrfCookieName } from "@/shared/constants";
+import { apiClient } from "@/shared/services/api/client.service";
 import type { IUserMe } from "@/shared/types/user.types";
 
 vi.mock("@/features/auth/services/auth.service");
-vi.mock("js-cookie");
+vi.mock("@/shared/services/api/client.service", () => ({
+	apiClient: { clearCsrfToken: vi.fn() },
+}));
 vi.mock("@/shared/services/logger.service");
 
 describe("AuthStore.initialise", () => {
 	let authStore: AuthStore;
 	const mockGetSSOMe = getSSOMe as ReturnType<typeof vi.fn>;
-	const mockCookieGet = Cookie.get as ReturnType<typeof vi.fn>;
-	const mockCookieRemove = Cookie.remove as ReturnType<typeof vi.fn>;
+	const mockClearCsrfToken = apiClient.clearCsrfToken as ReturnType<
+		typeof vi.fn
+	>;
 
 	const mockUser: Partial<IUserMe> & { id: number } = {
 		id: 1,
@@ -46,25 +48,20 @@ describe("AuthStore.initialise", () => {
 		authStore.dispose();
 	});
 
-	describe("No CSRF token", () => {
-		it("should set not authenticated when no CSRF token", async () => {
-			mockCookieGet.mockReturnValue(undefined);
+	describe("No cookie available", () => {
+		it("should still validate with the backend and authenticate on success", async () => {
+			mockGetSSOMe.mockResolvedValue(mockUser);
 
 			await authStore.initialise();
 
-			expect(authStore.isAuthenticated).toBe(false);
+			expect(mockGetSSOMe).toHaveBeenCalledTimes(1);
+			expect(authStore.isAuthenticated).toBe(true);
 			expect(authStore.state.initialised).toBe(true);
-			expect(authStore.user).toBe(null);
-			expect(mockGetSSOMe).not.toHaveBeenCalled();
-			expect(logger.info).toHaveBeenCalledWith(
-				"No CSRF token - not authenticated"
-			);
 		});
 	});
 
 	describe("Valid session", () => {
-		it("should set authenticated when CSRF exists and session valid", async () => {
-			mockCookieGet.mockReturnValue("csrf-token");
+		it("should set authenticated when the session is valid", async () => {
 			mockGetSSOMe.mockResolvedValue(mockUser);
 
 			await authStore.initialise();
@@ -84,8 +81,7 @@ describe("AuthStore.initialise", () => {
 	});
 
 	describe("Invalid session - 401", () => {
-		it("should logout when CSRF exists but session returns 401", async () => {
-			mockCookieGet.mockReturnValue("csrf-token");
+		it("should logout when the session returns 401", async () => {
 			mockGetSSOMe.mockRejectedValue({
 				status: 401,
 				message: "Unauthorised",
@@ -99,8 +95,7 @@ describe("AuthStore.initialise", () => {
 			expect(authStore.isAuthenticated).toBe(false);
 			expect(authStore.user).toBe(null);
 			expect(authStore.state.initialised).toBe(true);
-			expect(mockCookieRemove).toHaveBeenCalledWith(getCsrfCookieName());
-			expect(mockCookieRemove).toHaveBeenCalledWith("csrf");
+			expect(mockClearCsrfToken).toHaveBeenCalled();
 			expect(logger.warn).toHaveBeenCalledWith(
 				"Session invalid - clearing auth state",
 				{ status: 401 }
@@ -109,8 +104,7 @@ describe("AuthStore.initialise", () => {
 	});
 
 	describe("Invalid session - 403", () => {
-		it("should logout when CSRF exists but session returns 403", async () => {
-			mockCookieGet.mockReturnValue("csrf-token");
+		it("should logout when the session returns 403", async () => {
 			mockGetSSOMe.mockRejectedValue({
 				status: 403,
 				message: "Forbidden",
@@ -124,8 +118,7 @@ describe("AuthStore.initialise", () => {
 			expect(authStore.isAuthenticated).toBe(false);
 			expect(authStore.user).toBe(null);
 			expect(authStore.state.initialised).toBe(true);
-			expect(mockCookieRemove).toHaveBeenCalledWith(getCsrfCookieName());
-			expect(mockCookieRemove).toHaveBeenCalledWith("csrf");
+			expect(mockClearCsrfToken).toHaveBeenCalled();
 			expect(logger.warn).toHaveBeenCalledWith(
 				"Session invalid - clearing auth state",
 				{ status: 403 }
@@ -134,8 +127,7 @@ describe("AuthStore.initialise", () => {
 	});
 
 	describe("Network errors", () => {
-		it("should set not authenticated on network error without clearing cookies", async () => {
-			mockCookieGet.mockReturnValue("csrf-token");
+		it("should set not authenticated on network error without logging out", async () => {
 			mockGetSSOMe.mockRejectedValue(new Error("Network error"));
 
 			const logoutSpy = vi.spyOn(authStore, "logout");
@@ -145,7 +137,7 @@ describe("AuthStore.initialise", () => {
 			expect(logoutSpy).not.toHaveBeenCalled();
 			expect(authStore.isAuthenticated).toBe(false);
 			expect(authStore.state.initialised).toBe(true);
-			expect(mockCookieRemove).not.toHaveBeenCalled();
+			expect(mockClearCsrfToken).not.toHaveBeenCalled();
 			expect(logger.error).toHaveBeenCalledWith(
 				"Network error during session validation",
 				{ error: expect.any(Error) }
@@ -154,8 +146,7 @@ describe("AuthStore.initialise", () => {
 	});
 
 	describe("Other API errors", () => {
-		it("should set not authenticated on 500 error without clearing cookies", async () => {
-			mockCookieGet.mockReturnValue("csrf-token");
+		it("should set not authenticated on 500 error without logging out", async () => {
 			mockGetSSOMe.mockRejectedValue({
 				status: 500,
 				message: "Server error",
@@ -168,15 +159,14 @@ describe("AuthStore.initialise", () => {
 			expect(logoutSpy).not.toHaveBeenCalled();
 			expect(authStore.isAuthenticated).toBe(false);
 			expect(authStore.state.initialised).toBe(true);
-			expect(mockCookieRemove).not.toHaveBeenCalled();
+			expect(mockClearCsrfToken).not.toHaveBeenCalled();
 			expect(logger.error).toHaveBeenCalledWith("Session validation error", {
 				status: 500,
 				message: "Server error",
 			});
 		});
 
-		it("should set not authenticated on 404 error without clearing cookies", async () => {
-			mockCookieGet.mockReturnValue("csrf-token");
+		it("should set not authenticated on 404 error without logging out", async () => {
 			mockGetSSOMe.mockRejectedValue({
 				status: 404,
 				message: "Not found",
@@ -189,13 +179,12 @@ describe("AuthStore.initialise", () => {
 			expect(logoutSpy).not.toHaveBeenCalled();
 			expect(authStore.isAuthenticated).toBe(false);
 			expect(authStore.state.initialised).toBe(true);
-			expect(mockCookieRemove).not.toHaveBeenCalled();
+			expect(mockClearCsrfToken).not.toHaveBeenCalled();
 		});
 	});
 
 	describe("Initialised flag", () => {
 		it("should always set initialised flag on success", async () => {
-			mockCookieGet.mockReturnValue("csrf-token");
 			mockGetSSOMe.mockResolvedValue(mockUser);
 
 			await authStore.initialise();
@@ -204,7 +193,6 @@ describe("AuthStore.initialise", () => {
 		});
 
 		it("should always set initialised flag on auth error", async () => {
-			mockCookieGet.mockReturnValue("csrf-token");
 			mockGetSSOMe.mockRejectedValue({ status: 401, message: "Unauthorised" });
 
 			await authStore.initialise();
@@ -213,16 +201,7 @@ describe("AuthStore.initialise", () => {
 		});
 
 		it("should always set initialised flag on network error", async () => {
-			mockCookieGet.mockReturnValue("csrf-token");
 			mockGetSSOMe.mockRejectedValue(new Error("Network error"));
-
-			await authStore.initialise();
-
-			expect(authStore.state.initialised).toBe(true);
-		});
-
-		it("should always set initialised flag when no CSRF", async () => {
-			mockCookieGet.mockReturnValue(undefined);
 
 			await authStore.initialise();
 
@@ -232,7 +211,6 @@ describe("AuthStore.initialise", () => {
 
 	describe("Edge cases", () => {
 		it("should handle undefined error gracefully", async () => {
-			mockCookieGet.mockReturnValue("csrf-token");
 			mockGetSSOMe.mockRejectedValue(undefined);
 
 			await authStore.initialise();
@@ -242,7 +220,6 @@ describe("AuthStore.initialise", () => {
 		});
 
 		it("should handle null error gracefully", async () => {
-			mockCookieGet.mockReturnValue("csrf-token");
 			mockGetSSOMe.mockRejectedValue(null);
 
 			await authStore.initialise();
@@ -252,7 +229,6 @@ describe("AuthStore.initialise", () => {
 		});
 
 		it("should handle error without status property", async () => {
-			mockCookieGet.mockReturnValue("csrf-token");
 			mockGetSSOMe.mockRejectedValue({ message: "Some error" });
 
 			await authStore.initialise();
@@ -265,8 +241,9 @@ describe("AuthStore.initialise", () => {
 
 describe("AuthStore other methods", () => {
 	let authStore: AuthStore;
-	const mockCookieGet = Cookie.get as ReturnType<typeof vi.fn>;
-	const mockCookieRemove = Cookie.remove as ReturnType<typeof vi.fn>;
+	const mockClearCsrfToken = apiClient.clearCsrfToken as ReturnType<
+		typeof vi.fn
+	>;
 
 	beforeEach(() => {
 		authStore = new AuthStore();
@@ -300,26 +277,13 @@ describe("AuthStore other methods", () => {
 				},
 			};
 
-			mockCookieGet.mockReturnValue("csrf-token");
-
 			authStore.setUser(mockUser as IUserMe);
 
 			expect(authStore.user).toEqual(mockUser);
 			expect(authStore.isAuthenticated).toBe(true);
 		});
 
-		it("should set authenticated based on CSRF when user is null", () => {
-			mockCookieGet.mockReturnValue("csrf-token");
-
-			authStore.setUser(null);
-
-			expect(authStore.user).toBe(null);
-			expect(authStore.isAuthenticated).toBe(true); // Still true because CSRF exists
-		});
-
-		it("should set not authenticated when no user and no CSRF", () => {
-			mockCookieGet.mockReturnValue(undefined);
-
+		it("should set not authenticated when the user is null", () => {
 			authStore.setUser(null);
 
 			expect(authStore.user).toBe(null);
@@ -328,13 +292,12 @@ describe("AuthStore other methods", () => {
 	});
 
 	describe("logout", () => {
-		it("should clear user and cookies", () => {
+		it("should clear the user and the in-memory CSRF token", () => {
 			authStore.logout();
 
 			expect(authStore.isAuthenticated).toBe(false);
 			expect(authStore.user).toBe(null);
-			expect(mockCookieRemove).toHaveBeenCalledWith(getCsrfCookieName());
-			expect(mockCookieRemove).toHaveBeenCalledWith("csrf");
+			expect(mockClearCsrfToken).toHaveBeenCalled();
 		});
 	});
 

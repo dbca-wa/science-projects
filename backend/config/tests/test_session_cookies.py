@@ -29,6 +29,12 @@ print(json.dumps({
     "samesite": s.SESSION_COOKIE_SAMESITE,
     "csrf_name": s.CSRF_COOKIE_NAME,
     "csrf_domain": s.CSRF_COOKIE_DOMAIN,
+    "csrf_secure": s.CSRF_COOKIE_SECURE,
+    "csrf_path": s.CSRF_COOKIE_PATH,
+    "csrf_samesite": s.CSRF_COOKIE_SAMESITE,
+    "csrf_httponly": s.CSRF_COOKIE_HTTPONLY,
+    "legacy_csrf": s.LEGACY_CSRF_COOKIE_NAMES,
+    "trusted": s.CSRF_TRUSTED_ORIGINS,
     "legacy": s.LEGACY_SESSION_COOKIE_NAMES,
     "allow": s.REQUEST_ORIGIN_ALLOWLIST,
 }))
@@ -56,8 +62,20 @@ class SessionCookieSettingsTests(TestCase):
         self.assertTrue(s["secure"])
         self.assertEqual(s["path"], "/")
         self.assertEqual(s["samesite"], "Lax")
-        self.assertEqual(s["csrf_name"], "spmscsrf")
-        self.assertEqual(s["csrf_domain"], LEGACY_DOMAIN)
+        self.assertEqual(s["csrf_name"], "__Host-spmscsrf")
+        self.assertIsNone(s["csrf_domain"])
+        self.assertTrue(s["csrf_secure"])
+        self.assertEqual(s["csrf_path"], "/")
+        self.assertEqual(s["csrf_samesite"], "Lax")
+        self.assertFalse(s["csrf_httponly"])
+        self.assertEqual(s["legacy_csrf"], ["spmscsrf"])
+        self.assertEqual(
+            sorted(s["trusted"]),
+            [
+                "https://science-profiles.dbca.wa.gov.au",
+                "https://scienceprojects.dbca.wa.gov.au",
+            ],
+        )
         self.assertEqual(s["legacy"], ["spms_sessionid"])
         self.assertEqual(
             sorted(s["allow"]),
@@ -73,8 +91,20 @@ class SessionCookieSettingsTests(TestCase):
         self.assertIsNone(s["domain"])
         self.assertTrue(s["secure"])
         self.assertEqual(s["path"], "/")
-        self.assertEqual(s["csrf_name"], "spms_test_csrf")
-        self.assertEqual(s["csrf_domain"], LEGACY_DOMAIN)
+        self.assertEqual(s["csrf_name"], "__Host-spms_test_csrf")
+        self.assertIsNone(s["csrf_domain"])
+        self.assertTrue(s["csrf_secure"])
+        self.assertEqual(s["csrf_path"], "/")
+        self.assertEqual(s["csrf_samesite"], "Lax")
+        self.assertFalse(s["csrf_httponly"])
+        self.assertEqual(s["legacy_csrf"], ["spms_test_csrf"])
+        self.assertEqual(
+            sorted(s["trusted"]),
+            [
+                "https://science-profiles-test.dbca.wa.gov.au",
+                "https://scienceprojects-test.dbca.wa.gov.au",
+            ],
+        )
         self.assertEqual(s["legacy"], ["spms_test_sessionid"])
         self.assertEqual(
             sorted(s["allow"]),
@@ -90,6 +120,8 @@ class SessionCookieSettingsTests(TestCase):
         self.assertFalse(s["name"].startswith("__Host-"))
         self.assertIsNone(s["domain"])
         self.assertEqual(s["legacy"], [])
+        self.assertEqual(s["csrf_name"], "spms_dev_csrf")
+        self.assertEqual(s["legacy_csrf"], [])
         self.assertIn("http://127.0.0.1:3000", s["allow"])
 
 
