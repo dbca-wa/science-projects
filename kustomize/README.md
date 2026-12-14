@@ -34,17 +34,19 @@ Image tags are automatically updated by GitHub Actions when a new version is tag
 
 ## How to Use
 
-### 1. Create Environment Files
+### 1. Secrets
 
-Within an overlay directory, create a `.env` file to contain required secret values in the format `KEY=value` (e.g., `overlays/test/.env`).
+The overlays do not generate secrets. The application secrets
+(`spms-env-test`, `spms-env-prod`) and the storage account secrets
+(`spms-azure-storage-secret-test`, `spms-azure-storage-secret-prod`) are
+managed in Rancher, so applying an overlay never overwrites them. See
+`backend/.env.example` for the variables the application reads.
 
-**Required values:**
+After changing a secret in Rancher, restart the deployment so the pods pick up
+the new values:
+
 ```bash
-DATABASE_URL=postgresql://user:pass@host:5432/dbname
-SECRET_KEY=your-secret-key-here
-DEBUG=False
-ENVIRONMENT=production
-# ... see backend/.env.example for full list
+kubectl rollout restart deployment/spms-deployment-test --namespace spms
 ```
 
 ### 2. Review Configuration
