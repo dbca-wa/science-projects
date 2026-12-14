@@ -31,6 +31,10 @@ jobs:
         uses: dorny/paths-filter@v4
         id: filter
         with:
+          # Compare against the previous staging commit, not main. Without this,
+          # a push that leaves staging equal to main detects no changes and the
+          # :test images are not rebuilt.
+          base: ${{ github.ref }}
           filters: |
             frontend:
               - 'frontend/**'
