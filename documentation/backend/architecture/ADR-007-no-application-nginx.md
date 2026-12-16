@@ -7,13 +7,14 @@ Many Django applications deploy Nginx as a reverse proxy in front of the applica
 However, SPMS operates within organisational infrastructure that already provides these capabilities:
 
 **Organisational Infrastructure** (managed by OIM Infrastructure team):
-- **Kubernetes Ingress**: Nginx Ingress Controller in AKS cluster handles SSL/TLS termination and load balancing
-- **Edge Proxy**: Network-level Nginx/Varnish/Fastly for HTTP caching and CDN
-- **Azure Blob Storage**: Serves static files (not application server)
+- **Fastly CDN**: Terminates the browser's TLS connection (TLS 1.3 with the hybrid post-quantum X25519MLKEM768 key exchange for clients that support it), redirects HTTP to HTTPS, sets the HSTS header and caches responses that allow it
+- **OIM Nginx load balancers**: Receive traffic from Fastly over TLS, enforce SSO and forward requests to the AKS cluster over plain HTTP on the internal network
+- **Kubernetes Ingress**: Nginx Ingress Controller in the AKS cluster routes requests to the frontend and backend services and load balances across pods. It does not terminate TLS.
+- **Azure Blob Storage**: Holds user-uploaded media, mounted into the backend container
 
 **Application Characteristics**:
 - Primarily serves authenticated API requests (not HTTP-cacheable)
-- Static files served from Azure Blob Storage
+- Static files are collected into the backend image and served by WhiteNoise
 - POST/PUT/DELETE operations (not cacheable)
 - User-specific responses (require application-level caching via Redis)
 
@@ -24,15 +25,15 @@ The question is whether to add application-level Nginx despite existing infrastr
 We will NOT deploy application-level Nginx. The application runs Gunicorn directly behind the Kubernetes Ingress Controller.
 
 **Rationale**:
-1. **Redundant**: Edge proxy and Kubernetes Ingress already handle HTTP caching, SSL/TLS, and load balancing
+1. **Redundant**: Fastly, the OIM load balancers and the Kubernetes Ingress already handle TLS, HTTP caching and load balancing
 2. **Authenticated APIs**: Most requests are user-specific and not HTTP-cacheable
-3. **Static Files External**: Azure Blob Storage serves static files
+3. **Static Files In-Process**: WhiteNoise serves static files from Gunicorn, so no separate file server is needed
 4. **Operational Simplicity**: Fewer components to configure and maintain (single maintainer philosophy)
 5. **Application-Level Caching**: Redis provides caching for user-specific data (see ADR-008)
 
 **Architecture**:
 ```
-Internet → Edge Proxy → AKS Ingress (Nginx) → Gunicorn → Django
+Browser → Fastly (TLS) → OIM Nginx (TLS, SSO) → AKS Ingress (HTTP) → Gunicorn → Django
 ```
 
 ## Consequences
@@ -87,41 +88,39 @@ Internet → Edge Proxy → AKS Ingress (Nginx) → Gunicorn → Django
 
 **Request Flow**:
 ```
-User Request → Edge Proxy (HTTP caching) → AKS Ingress (SSL/TLS, load balancing) → Gunicorn → Django (Redis caching)
+User Request → Fastly (TLS, HSTS, HTTP caching) → OIM Nginx (TLS, SSO) → AKS Ingress (HTTP routing, load balancing) → Gunicorn → Django (Redis caching)
 ```
 
 ### Gunicorn Configuration
 
-**gunicorn.conf.py**:
-```python
-import multiprocessing
+Gunicorn's options are set in the `CMD` of `backend/Dockerfile`:
 
-bind = "0.0.0.0:8000"
-workers = multiprocessing.cpu_count() * 2 + 1
-worker_class = "sync"
-timeout = 30
-keepalive = 2
-
-# Logging
-accesslog = "-"
-errorlog = "-"
-loglevel = "info"
+```bash
+gunicorn config.wsgi --bind 0.0.0.0:8000 --timeout 300 --graceful-timeout 90 \
+  --max-requests 2048 --workers 3 --preload --worker-tmp-dir /tmp --no-control-socket
 ```
 
 ### Kubernetes Deployment
 
-Gunicorn runs directly in application container, exposed via ClusterIP Service, accessed through Nginx Ingress Controller with SSL/TLS termination.
+Gunicorn runs directly in the application container, exposed via a ClusterIP Service and reached through the Nginx Ingress Controller over HTTP. TLS is terminated before traffic reaches the cluster, by Fastly and the OIM load balancers.
+
+### HTTPS Handling in Django
+
+Django receives plain HTTP from the ingress, so `request.is_secure()` is `False` and `SECURE_PROXY_SSL_HEADER` is not set.
+
+- Fastly redirects HTTP to HTTPS and sets the HSTS header. Leave `SECURE_SSL_REDIRECT` and the `SECURE_HSTS_*` settings off: the redirect would send every request that reaches Django into a redirect loop, and Django never sends HSTS on requests it sees as HTTP.
+- `CSRF_COOKIE_SECURE` and `SESSION_COOKIE_SECURE` still mark the cookies Secure, because they do not depend on the request scheme.
+- `CSRF_TRUSTED_ORIGINS` lists the HTTPS origins. Django needs them because it compares the browser's `Origin` header with the scheme it sees, which is HTTP.
 
 ### Static Files Strategy
 
-- Django `collectstatic` uploads to Azure Blob Storage
-- Blob Storage serves files with CDN
-- No static files served by application server
+- `collectstatic` runs during the image build, and WhiteNoise serves `/static/` from the backend container
+- User-uploaded media lives in Azure Blob Storage, mounted into the backend container through the Blob CSI driver, and Django serves it at `/files/`
 
 ### Caching Strategy
 
 **Two-Tier Caching**:
-1. **HTTP Caching (Edge Proxy)**: Public content, static assets (managed by infrastructure team)
+1. **HTTP Caching (Fastly)**: Public content, static assets (managed by infrastructure team)
 2. **Application Caching (Redis)**: User-specific data, computed results (see ADR-008)
 
 ### Performance Considerations
@@ -144,6 +143,8 @@ Add application-level Nginx if:
 - [Gunicorn Documentation](https://docs.gunicorn.org/)
 - [Kubernetes Ingress](https://kubernetes.io/docs/concepts/services-networking/ingress/)
 - [Nginx Ingress Controller](https://kubernetes.github.io/ingress-nginx/)
+- [WhiteNoise](https://whitenoise.readthedocs.io/)
+- [Django: SECURE_PROXY_SSL_HEADER](https://docs.djangoproject.com/en/stable/ref/settings/#secure-proxy-ssl-header)
 - Related ADRs:
   - ADR-002: Django REST Framework Choice
   - ADR-006: Azure Kubernetes Deployment

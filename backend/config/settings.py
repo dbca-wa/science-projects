@@ -140,8 +140,11 @@ if not DEBUG:
     DATABASES["default"].update(
         {
             "CONN_MAX_AGE": 60,  # Connection pooling
+            # Replaces any OPTIONS parsed from DATABASE_URL, so set them here
             "OPTIONS": {
                 "connect_timeout": 30,
+                # Refuse unencrypted database connections
+                "sslmode": "require",
                 # "read_timeout": 60, # Invalid in this version
                 # "write_timeout": 60, # Invalid in this version
             },
@@ -283,7 +286,8 @@ if not DEBUG:
     CSRF_COOKIE_SECURE = True
     SESSION_COOKIE_SECURE = True
 
-    # Additional security headers (handled by Nginx)
+    # HTTPS redirects and HSTS are handled by Fastly. TLS ends before the cluster,
+    # so Django sees plain HTTP and SECURE_SSL_REDIRECT would cause a redirect loop.
     # SECURE_SSL_REDIRECT = True
     # SECURE_HSTS_SECONDS = 31536000  # 1 year
     # SECURE_HSTS_INCLUDE_SUBDOMAINS = True
