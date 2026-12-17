@@ -18,6 +18,7 @@ kustomize/
 │   ├── deployment.yaml      # Combined frontend + backend pod
 │   ├── deployment_hpa.yaml  # Horizontal Pod Autoscaler
 │   ├── service.yaml         # ClusterIP service
+│   ├── networkpolicy.yaml   # Allowed traffic in and out of the pods
 │   └── kustomization.yaml
 └── overlays/
     ├── test/                # Test/staging environment

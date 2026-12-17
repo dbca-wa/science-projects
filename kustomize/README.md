@@ -10,6 +10,7 @@ kustomize/
 │   ├── deployment.yaml      # Deployment with frontend + backend containers
 │   ├── service.yaml         # Service configuration
 │   ├── deployment_hpa.yaml  # Horizontal Pod Autoscaler
+│   ├── networkpolicy.yaml   # Allowed traffic in and out of the pods
 │   └── kustomization.yaml   # Base kustomization
 └── overlays/
     ├── prod/                # Production overlay
