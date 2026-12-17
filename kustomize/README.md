@@ -80,11 +80,10 @@ kubectl apply -k kustomize/overlays/prod/ --namespace spms
 
 When a new version is tagged (e.g., `v1.2.3`), GitHub Actions automatically:
 1. Builds and pushes Docker images with the version tag
-2. Updates `kustomize/overlays/prod/kustomization.yaml` with the new version
-3. Updates `kustomize/overlays/test/kustomization.yaml` with the new version
-4. Commits the changes using the credentials of whoever pushed the tag
+2. Updates the image tags in `kustomize/overlays/prod/kustomization.yaml` and commits the change to `main`
+3. Resets `staging` to `main`
 
-This ensures Kustomize configurations always reference the latest released version.
+The test overlay keeps the `test` tag, which the staging workflow rebuilds on every push to `staging`. The cluster is not updated automatically: apply the overlay once the workflow has finished.
 
 ## References
 
