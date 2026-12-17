@@ -25,6 +25,6 @@ patches:
   - path: service_patch.yaml
 images:
   - name: ghcr.io/dbca-wa/science-projects-backend
-    newTag: 4.1.11
+    newTag: 4.1.12
   - name: ghcr.io/dbca-wa/science-projects-frontend
-    newTag: 4.1.11
+    newTag: 4.1.12
