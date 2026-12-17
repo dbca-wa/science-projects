@@ -18,6 +18,7 @@ kustomize/
 │   ├── deployment.yaml      # Combined frontend + backend pod
 │   ├── deployment_hpa.yaml  # Horizontal Pod Autoscaler
 │   ├── service.yaml         # ClusterIP service
+│   ├── networkpolicy.yaml   # Allowed traffic in and out of the pods
 │   └── kustomization.yaml
 └── overlays/
     ├── test/                # Test/staging environment
@@ -68,7 +69,7 @@ spms-deployment-{prod|test}
 
 Image tags are managed automatically via GitHub Actions (see Automated Version Management below).
 
-**Secrets**: Both overlays use a `secretGenerator` to create secrets from a `.env` file (not committed to Git).
+**Secrets**: Managed in Rancher; the overlays do not generate them (see Secrets Management below).
 
 ## Automated Version Management
 
@@ -78,20 +79,20 @@ When a new version is tagged (e.g., `v3.4.13`), the GitHub Actions workflow auto
 
 1. **Tag pushed**: Developer pushes a version tag (e.g., `v3.4.13`)
 2. **Build images**: GitHub Actions builds and pushes Docker images with the version tag
-3. **Update kustomize**: The `update-kustomize` job updates both overlay configurations
+3. **Update kustomize**: The `update-kustomize` job updates the production overlay's image tags
 4. **Commit changes**: Changes are committed directly to the main branch with `[skip ci]`
+5. **Reset staging**: `staging` is reset to `main`
 
 ### Implementation Details
 
-The workflow uses `sed` to update image tags in both overlay files:
+The workflow uses `sed` to update the image tags in the production overlay:
 
 ```bash
 # From .github/workflows/deploy-prod.yml
 sed -i "s|newTag: .*|newTag: ${VERSION}|g" kustomize/overlays/prod/kustomization.yaml
-sed -i "s|newTag: .*|newTag: ${VERSION}|g" kustomize/overlays/test/kustomization.yaml
 ```
 
-This updates the `images` section in both `kustomization.yaml` files:
+This updates the `images` section in `kustomize/overlays/prod/kustomization.yaml`:
 
 ```yaml
 images:
@@ -101,12 +102,9 @@ images:
     newTag: v3.4.13  # Updated automatically
 ```
 
-### Why Both Overlays?
+### Test Overlay
 
-Both test and production overlays are updated simultaneously to ensure:
-- Test environment uses the same version as production (after deployment)
-- Version consistency across environments
-- Simplified rollback process
+The test overlay keeps the `test` tag, which the staging workflow rebuilds from the `staging` branch on every push, so staging can run ahead of the latest release.
 
 See the complete workflow: [`.github/workflows/deploy-prod.yml`](../../../.github/workflows/deploy-prod.yml)
 
@@ -151,38 +149,13 @@ kubectl logs -f deployment/spms-deployment-test -c spms-frontend
 
 ## Secrets Management
 
-SPMS uses Kustomize's `secretGenerator` to manage secrets. See [Environment Strategy](./environment-strategy.md) for complete details on environment variables and secret management.
+The overlays do not generate secrets. The application secrets (`spms-env-test`, `spms-env-prod`) and the storage account secrets (`spms-azure-storage-secret-test`, `spms-azure-storage-secret-prod`) are managed in Rancher, so applying an overlay never overwrites them. See [Environment Strategy](./environment-strategy.md) for the environment variables the application reads.
 
-### Kustomize Secret Configuration
-
-Both overlays use a `secretGenerator` in their `kustomization.yaml`:
-
-```yaml
-secretGenerator:
-  - name: spms-env
-    type: Opaque
-    envs:
-      - .env
-```
-
-The `.env` file (not committed to Git) contains environment-specific secrets. See the Environment Strategy document for:
-- Required environment variables
-- Secret management process
-- GitHub Secrets configuration
-- Runtime secret injection
-
-### Local Development
-
-For local Kustomize testing, create a `.env` file in the overlay directory:
+After changing a secret in Rancher, restart the deployment so the pods pick up the new values:
 
 ```bash
-# Example structure only - see environment-strategy.md for complete list
-DATABASE_URL=postgresql://user:pass@host:5432/dbname
-SECRET_KEY=your-secret-key
-ENVIRONMENT=production
+kubectl rollout restart deployment/spms-deployment-test --namespace spms
 ```
-
-**Important**: Never commit `.env` files. They are in `.gitignore`.
 
 ## Troubleshooting
 
@@ -196,9 +169,8 @@ For general Kubernetes troubleshooting, see the [DBCA Kustomize Guide](https://g
 - Verify GitHub Actions workflow completed successfully
 
 **Secret errors**:
-- Verify `.env` file exists in overlay directory (for local testing)
-- Check `secretGenerator` configuration in `kustomization.yaml`
-- Ensure all required environment variables are present (see environment-strategy.md)
+- Check that the secret exists in Rancher and holds all required environment variables (see environment-strategy.md)
+- Restart the deployment after changing a secret
 
 **Combined pod issues**:
 - Check both containers: `kubectl logs <pod> -c spms-backend` and `kubectl logs <pod> -c spms-frontend`
@@ -206,7 +178,7 @@ For general Kubernetes troubleshooting, see the [DBCA Kustomize Guide](https://g
 - Check resource limits if pods are being evicted
 
 **Version mismatch**:
-- Verify both overlays have the same image tags
+- Verify the production overlay's image tags match the release tag
 - Check GitHub Actions workflow logs for update failures
 - Manually update tags if automated update failed
 
